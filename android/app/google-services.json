@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "861557384742",
+    "firebase_url": "https://rearchflow-app-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "rearchflow-app",
+    "storage_bucket": "rearchflow-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:861557384742:android:8b4bd061f2d198349ee8e7",
+        "android_client_info": {
+          "package_name": "com.example.rearchflow"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDK45sbC9na_coDEoT1AgoypcxxjHg6SaE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

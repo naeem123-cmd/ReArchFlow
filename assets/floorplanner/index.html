@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Ultra Pro Planner</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/examples/js/loaders/RGBELoader.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.2/examples/js/controls/OrbitControls.js"></script>
+
+    <style>
+        body { margin:0; overflow:hidden; }
+
+        #ui {
+          position: fixed;
+          top: 10px;
+          left: 10px;
+          background: rgba(20,20,20,0.9);
+          padding: 10px;
+          border-radius: 10px;
+        }
+
+        button {
+          margin: 5px;
+          padding: 8px;
+          background: orange;
+          border: none;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="ui">
+    <button onclick="addFurniture('sofa')">Sofa</button>
+    <button onclick="addFurniture('bed')">Bed</button>
+    <button onclick="open3D()">Launch 3D 🚀</button>
+</div>
+
+<script>
+    let furniture = [];
+
+    function addFurniture(type){
+      furniture.push({
+        x: Math.random()*400,
+        y: Math.random()*400,
+        type
+      });
+    }
+
+    // 🔥 MAIN ENGINE
+    function open3D(){
+
+      document.body.innerHTML = "<div id='scene'></div>";
+
+      const scene = new THREE.Scene();
+
+      const camera = new THREE.PerspectiveCamera(
+        60,
+        window.innerWidth/window.innerHeight,
+        0.1,
+        1000
+      );
+
+      const renderer = new THREE.WebGLRenderer({ antialias:true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.shadowMap.enabled = true;
+      renderer.outputEncoding = THREE.sRGBEncoding;
+
+      document.getElementById("scene").appendChild(renderer.domElement);
+
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+
+      // 🌅 HDR ENVIRONMENT (REAL LIGHT)
+      new THREE.RGBELoader()
+        .load("https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr", function(texture){
+
+          texture.mapping = THREE.EquirectangularReflectionMapping;
+          scene.environment = texture;
+          scene.background = texture;
+        });
+
+      // 💡 LIGHT
+      const light = new THREE.DirectionalLight(0xffffff,1);
+      light.position.set(5,10,5);
+      light.castShadow = true;
+      scene.add(light);
+
+      // 🏠 FLOOR
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(20,20),
+        new THREE.MeshStandardMaterial({
+          color:0x999999,
+          roughness:0.6
+        })
+      );
+      floor.rotation.x = -Math.PI/2;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      // 🧱 WALLS
+      const wallMaterial = new THREE.MeshStandardMaterial({color:0xffffff});
+
+      const backWall = new THREE.Mesh(
+        new THREE.BoxGeometry(20,5,0.2),
+        wallMaterial
+      );
+      backWall.position.set(0,2.5,-10);
+      scene.add(backWall);
+
+      const sideWall = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2,5,20),
+        wallMaterial
+      );
+      sideWall.position.set(-10,2.5,0);
+      scene.add(sideWall);
+
+      // 🔥 LOAD MODELS
+      const loader = new THREE.GLTFLoader();
+
+      furniture.forEach(f => {
+
+        let url = "";
+
+        if(f.type==="sofa"){
+          url = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/Chair/glTF-Binary/Chair.glb";
+        }
+
+        if(f.type==="bed"){
+          url = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/Bed/glTF-Binary/Bed.glb";
+        }
+
+        loader.load(url, function(gltf){
+
+          const model = gltf.scene;
+
+          model.scale.set(1.5,1.5,1.5);
+          model.position.set(f.x/100,0,f.y/100);
+
+          model.traverse((node)=>{
+            if(node.isMesh){
+              node.castShadow = true;
+            }
+          });
+
+          scene.add(model);
+        });
+
+      });
+
+      camera.position.set(5,5,10);
+
+      function animate(){
+        requestAnimationFrame(animate);
+        controls.update();
+        renderer.render(scene,camera);
+      }
+
+      animate();
+    }
+</script>
+
+</body>
+</html>
