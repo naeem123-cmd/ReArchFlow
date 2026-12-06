@@ -1,6 +1,3 @@
-// ROLE SELECTION — SECURE ADMIN INVITE CODE
-// Admin code is verified by Firestore Security Rules.
-// The admin code is NOT readable from the client.
 
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -11,6 +8,7 @@ import '../dashboard/team_dashboard.dart';
 import '../dashboard/client/client_navigation.dart';
 import '../theme/app_colors.dart';
 import '../widgets/ambient_glow_background.dart';
+import '../utils/animated_route.dart';
 
 class RoleSelectionScreen extends StatefulWidget {
   const RoleSelectionScreen({super.key});
@@ -22,6 +20,7 @@ class RoleSelectionScreen extends StatefulWidget {
 class _RoleSelectionScreenState extends State<RoleSelectionScreen>
     with SingleTickerProviderStateMixin {
   bool loading = false;
+  String? _selectedRole;
 
   late final AnimationController _entrance;
 
@@ -31,10 +30,8 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
 
     _entrance = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 900),
-    );
-
-    _entrance.forward();
+      duration: const Duration(milliseconds: 850),
+    )..forward();
   }
 
   @override
@@ -43,16 +40,8 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
     super.dispose();
   }
 
-  // ------------------------------------------------------------
-  // STAGGERED ENTRANCE ANIMATION
-  // ------------------------------------------------------------
-
-  Widget _stagger(
-      double start,
-      double end,
-      Widget child,
-      ) {
-    final curved = CurvedAnimation(
+  Widget _stagger(double start, double end, Widget child) {
+    final animation = CurvedAnimation(
       parent: _entrance,
       curve: Interval(
         start,
@@ -62,112 +51,164 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
     );
 
     return AnimatedBuilder(
-      animation: curved,
-      builder: (context, _) {
-        return Opacity(
-          opacity: curved.value.clamp(0.0, 1.0),
-          child: Transform.translate(
-            offset: Offset(
-              0,
-              20 * (1 - curved.value),
-            ),
-            child: child,
+      animation: animation,
+      builder: (context, _) => Opacity(
+        opacity: animation.value.clamp(0.0, 1.0),
+        child: Transform.translate(
+          offset: Offset(
+            0,
+            16 * (1 - animation.value),
           ),
-        );
-      },
+          child: child,
+        ),
+      ),
     );
   }
 
-  // ------------------------------------------------------------
-  // ADMIN ROLE
-  // ------------------------------------------------------------
-  //
-  // IMPORTANT:
-  // We DO NOT read config/access from Firestore.
-  //
-  // Instead:
-  //
-  // entered adminCode
-  //        ↓
-  // users/{uid} create request
-  //        ↓
-  // Firestore Security Rules verify the code
-  //        ↓
-  // role = admin
-  //
-  // This prevents normal users from reading the admin code.
-  // ------------------------------------------------------------
+  void _message(String message) {
+    if (!mounted) return;
 
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.card,
+        ),
+      );
+  }
+
+  // Admin access: verify the account type before showing invite dialog.
   Future<void> _handleAdminTap() async {
+    if (loading) return;
+
+    final user = FirebaseAuth.instance.currentUser;
+
+    if (user == null) {
+      _message('Session not found. Please log in again.');
+      return;
+    }
+
+    try {
+      final userSnapshot = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+
+      if (!mounted) return;
+
+      if (!userSnapshot.exists) {
+        _message('User profile not found. Please register again.');
+        return;
+      }
+
+      final userData =
+          userSnapshot.data() ?? <String, dynamic>{};
+
+      final accountType = (userData['accountType'] ?? 'workspace')
+          .toString()
+          .trim()
+          .toLowerCase();
+
+      if (accountType != 'workspace') {
+        _message(
+          'This account cannot access the workspace role selection.',
+        );
+        return;
+      }
+    } on FirebaseException catch (e) {
+      debugPrint(
+        'ACCOUNT TYPE CHECK ERROR: ${e.code} ${e.message}',
+      );
+
+      _message(
+        e.code == 'permission-denied'
+            ? 'Account verify nahi ho paya. Firestore rules check karein.'
+            : 'Account verify nahi ho paya. Dobara try karein.',
+      );
+      return;
+    } catch (e) {
+      debugPrint('ACCOUNT TYPE ERROR: $e');
+      _message('Something went wrong. Please try again.');
+      return;
+    }
+
     final codeController = TextEditingController();
 
     try {
       final entered = await showDialog<String>(
         context: context,
         barrierDismissible: false,
-        builder: (context) {
-          return AlertDialog(
-            backgroundColor: AppColors.scaffoldDeep,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+        builder: (dialogContext) => AlertDialog(
+          backgroundColor: AppColors.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: const BorderSide(
+              color: AppColors.glassBorder,
             ),
-            title: const Text(
-              "Admin Invite Code",
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-              ),
+          ),
+          title: const Text(
+            'Admin access',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontWeight: FontWeight.w700,
             ),
-            content: TextField(
-              controller: codeController,
-              obscureText: true,
-              autofocus: true,
-              textInputAction: TextInputAction.done,
-              style: const TextStyle(
-                color: Colors.white,
-              ),
-              decoration: InputDecoration(
-                hintText: "Enter admin code",
-                hintStyle: const TextStyle(
-                  color: AppColors.textHint,
-                ),
-                filled: true,
-                fillColor: AppColors.glass,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your authorised admin invite code.',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 13,
                 ),
               ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                },
-                child: const Text(
-                  "Cancel",
-                  style: TextStyle(
-                    color: Colors.white54,
+              const SizedBox(height: 16),
+              TextField(
+                controller: codeController,
+                autofocus: true,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                ),
+                decoration: const InputDecoration(
+                  hintText: 'Admin invite code',
+                  prefixIcon: Icon(
+                    Icons.lock_outline_rounded,
                   ),
                 ),
-              ),
-              ElevatedButton(
-                onPressed: () {
-                  Navigator.pop(
-                    context,
-                    codeController.text.trim(),
+                onSubmitted: (value) {
+                  Navigator.of(dialogContext).pop(
+                    value.trim(),
                   );
                 },
-                child: const Text("Continue"),
               ),
             ],
-          );
-        },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop(
+                  codeController.text.trim(),
+                );
+              },
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
       );
 
-      if (!mounted) return;
-
-      if (entered == null || entered.isEmpty) {
+      if (!mounted || entered == null || entered.isEmpty) {
         return;
       }
 
@@ -177,31 +218,20 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
     }
   }
 
-  // ------------------------------------------------------------
-  // CREATE ADMIN USER
-  // ------------------------------------------------------------
-
+  // Existing Admin invite-code security flow preserved.
   Future<void> _createAdminUser(String adminCode) async {
     if (loading) return;
 
     final user = FirebaseAuth.instance.currentUser;
 
     if (user == null) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            "User session not found. Please login again.",
-          ),
-        ),
-      );
-
+      _message('Session not found. Please log in again.');
       return;
     }
 
     setState(() {
       loading = true;
+      _selectedRole = 'admin';
     });
 
     try {
@@ -209,407 +239,266 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
           .collection('users')
           .doc(user.uid);
 
-      // --------------------------------------------------------
-      // IMPORTANT
-      //
-      // The adminCode is sent only as part of this write request.
-      //
-      // Firestore Security Rules compare:
-      //
-      // request.resource.data.adminCode
-      //
-      // with:
-      //
-      // config/access.adminCode
-      //
-      // The config document itself is NOT readable by the app.
-      // --------------------------------------------------------
+      await userRef.set({
+        'email': user.email,
+        'role': 'admin',
+        'uid': user.uid,
+        'createdAt': FieldValue.serverTimestamp(),
+        'adminCode': adminCode,
+      }, SetOptions(merge: true));
 
-      await userRef.set(
-        {
-          'email': user.email,
-          'role': 'admin',
-          'uid': user.uid,
-          'createdAt': FieldValue.serverTimestamp(),
-
-          // Temporary verification field.
-          // It will be removed immediately after successful creation.
-          'adminCode': adminCode,
-        },
-        SetOptions(
-          merge: true,
-        ),
-      );
-
-      debugPrint(
-        "ROLE SAVED: admin for ${user.uid}",
-      );
-
-      // --------------------------------------------------------
-      // REMOVE TEMPORARY ADMIN CODE
-      // --------------------------------------------------------
-
-      // Once the document has successfully become an admin
-      // document, the admin can update their own profile.
-      //
-      // Removing this field means the secret does not remain
-      // stored inside users/{uid}.
-      // --------------------------------------------------------
-
-      await userRef.update(
-        {
-          'adminCode': FieldValue.delete(),
-        },
-      );
+      await userRef.update({
+        'adminCode': FieldValue.delete(),
+      });
 
       if (!mounted) return;
 
-      // --------------------------------------------------------
-      // OPEN ADMIN DASHBOARD
-      // --------------------------------------------------------
-
-      final rootNav = Navigator.of(
-        context,
-        rootNavigator: true,
-      );
-
-      rootNav.pushAndRemoveUntil(
-        MaterialPageRoute(
-          builder: (context) => const AdminDashboard(),
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        SlideFadeRoute(
+          page: const AdminDashboard(),
         ),
             (route) => false,
       );
     } on FirebaseException catch (e) {
       debugPrint(
-        "ADMIN FIREBASE ERROR: ${e.code} - ${e.message}",
+        'ADMIN FIREBASE ERROR: ${e.code} ${e.message}',
       );
 
-      if (!mounted) return;
-
-      String message;
-
-      switch (e.code) {
-        case 'permission-denied':
-          message = "Invalid admin code.";
-          break;
-
-        case 'unauthenticated':
-          message = "Your session has expired. Please login again.";
-          break;
-
-        case 'unavailable':
-          message = "Network unavailable. Please try again.";
-          break;
-
-        default:
-          message = e.message ?? "Unable to create admin account.";
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(message),
-          duration: const Duration(seconds: 4),
-        ),
+      _message(
+        switch (e.code) {
+          'permission-denied' =>
+          'Invalid admin code or access denied.',
+          'unauthenticated' =>
+          'Please log in again.',
+          'unavailable' =>
+          'Network unavailable. Please try again.',
+          _ => e.message ?? 'Unable to create admin account.',
+        },
       );
     } catch (e) {
-      debugPrint(
-        "ADMIN ROLE ERROR: $e",
-      );
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            "Something went wrong. Please try again.",
-          ),
-        ),
-      );
+      debugPrint('ADMIN ROLE ERROR: $e');
+      _message('Something went wrong. Please try again.');
     } finally {
       if (mounted) {
         setState(() {
           loading = false;
+          _selectedRole = null;
         });
       }
     }
   }
 
-  // ------------------------------------------------------------
-  // TEAM / CLIENT ROLE
-  // ------------------------------------------------------------
-
+  // Workspace accounts can select only Team or Client.
   Future<void> setUserRole(String role) async {
     if (loading) return;
 
     final user = FirebaseAuth.instance.currentUser;
 
     if (user == null) {
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            "User session not found. Please login again.",
-          ),
-        ),
-      );
-
+      _message('Session not found. Please log in again.');
       return;
     }
 
     setState(() {
       loading = true;
+      _selectedRole = role;
     });
 
     try {
-      await FirebaseFirestore.instance
+      final userRef = FirebaseFirestore.instance
           .collection('users')
-          .doc(user.uid)
-          .set(
-        {
-          'email': user.email,
-          'role': role,
-          'uid': user.uid,
-          'createdAt': FieldValue.serverTimestamp(),
-        },
-        SetOptions(
-          merge: true,
-        ),
-      );
+          .doc(user.uid);
 
-      debugPrint(
-        "ROLE SAVED: $role for ${user.uid}",
-      );
+      final existingSnapshot = await userRef.get();
+
+      final existingData =
+          existingSnapshot.data() ?? <String, dynamic>{};
+
+      final accountType = (existingData['accountType'] ?? 'workspace')
+          .toString()
+          .trim()
+          .toLowerCase();
+
+      // Only Workspace accounts can use this screen.
+      // Professional and Marketplace accounts use separate flows.
+      if (accountType != 'workspace') {
+        _message(
+          'This account is not a Workspace account. Please use the correct login option.',
+        );
+        return;
+      }
+
+      if (role != 'team' && role != 'client') {
+        _message('Please select a valid workspace role.');
+        return;
+      }
+
+      await userRef.set({
+        'email': user.email,
+        'role': role,
+        'uid': user.uid,
+        if (!existingSnapshot.exists)
+          'createdAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
       if (!mounted) return;
 
-      final rootNav = Navigator.of(
-        context,
-        rootNavigator: true,
-      );
-
-      // --------------------------------------------------------
-      // TEAM
-      // --------------------------------------------------------
+      final Widget destination;
 
       if (role == 'team') {
-        rootNav.pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (context) => const TeamDashboard(),
-          ),
-              (route) => false,
-        );
-
-        return;
+        destination = const TeamDashboard();
+      } else if (role == 'client') {
+        destination = const ClientNavigation();
+      } else {
+        throw StateError('Unsupported role: $role');
       }
 
-      // --------------------------------------------------------
-      // CLIENT
-      // --------------------------------------------------------
-
-      if (role == 'client') {
-        rootNav.pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (context) => const ClientNavigation(),
-          ),
-              (route) => false,
-        );
-
-        return;
-      }
+      Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+        SlideFadeRoute(page: destination),
+            (route) => false,
+      );
     } on FirebaseException catch (e) {
       debugPrint(
-        "FIREBASE ERROR: ${e.code} - ${e.message}",
+        'ROLE FIREBASE ERROR: ${e.code} ${e.message}',
       );
 
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Firebase error:\n${e.code}\n${e.message ?? ''}",
-          ),
-          duration: const Duration(seconds: 6),
-        ),
+      _message(
+        e.code == 'permission-denied'
+            ? 'Permission denied. Please check your account access.'
+            : e.message ?? 'Unable to save your role.',
       );
     } catch (e) {
-      debugPrint(
-        "ROLE ERROR: $e",
-      );
-
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Error: $e",
-          ),
-          duration: const Duration(seconds: 6),
-        ),
-      );
+      debugPrint('ROLE ERROR: $e');
+      _message('Unable to open the selected workspace.');
     } finally {
       if (mounted) {
         setState(() {
           loading = false;
+          _selectedRole = null;
         });
       }
     }
   }
 
-  // ------------------------------------------------------------
-  // UI
-  // ------------------------------------------------------------
+  Widget _roleCard({
+    required String title,
+    required String eyebrow,
+    required String description,
+    required IconData icon,
+    required VoidCallback onTap,
+    bool highlighted = false,
+  }) {
+    final accent = highlighted
+        ? AppColors.primary
+        : AppColors.textSecondary;
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: AmbientGlowBackground(
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
+    return AnimatedScale(
+      scale: _selectedRole == title.toLowerCase() ? 0.985 : 1,
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: highlighted
+              ? const Color(0xFF1D1B17)
+              : AppColors.card,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: highlighted
+                ? AppColors.primary.withOpacity(0.42)
+                : AppColors.glassBorder,
+            width: highlighted ? 1.0 : 0.7,
+          ),
+          boxShadow: highlighted
+              ? [
+            BoxShadow(
+              color: AppColors.primary.withOpacity(0.045),
+              blurRadius: 22,
+              spreadRadius: 1,
+            ),
+          ]
+              : [],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: loading ? null : onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 16,
+              ),
+              child: Row(
                 children: [
-                  // ------------------------------------------------
-                  // LOGO
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.0,
-                    0.4,
-                    Image.asset(
-                      'assets/images/logo.png',
-                      width: 60,
-                      height: 60,
-                      fit: BoxFit.contain,
-                      errorBuilder: (
-                          context,
-                          error,
-                          stackTrace,
-                          ) {
-                        return Icon(
-                          Icons.home_work_rounded,
-                          size: 60,
-                          color: AppColors.primary,
-                        );
-                      },
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // ------------------------------------------------
-                  // TITLE
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.1,
-                    0.5,
-                    const Text(
-                      "Choose your role",
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.bold,
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: highlighted
+                          ? AppColors.primary.withOpacity(0.12)
+                          : AppColors.scaffoldDeep,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: highlighted
+                            ? AppColors.primary.withOpacity(0.35)
+                            : AppColors.glassBorder,
                       ),
                     ),
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  // ------------------------------------------------
-                  // SUBTITLE
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.15,
-                    0.55,
-                    const Text(
-                      "This determines what you'll see in the app",
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13,
-                      ),
+                    child: Icon(
+                      icon,
+                      color: accent,
+                      size: 25,
                     ),
                   ),
-
-                  const SizedBox(height: 30),
-
-                  // ------------------------------------------------
-                  // ADMIN
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.2,
-                    0.6,
-                    _roleCard(
-                      title: "Admin",
-                      subtitle: "Requires invite code",
-                      icon: Icons.admin_panel_settings_rounded,
-                      color: AppColors.primary,
-                      onTap: _handleAdminTap,
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // ------------------------------------------------
-                  // TEAM
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.3,
-                    0.7,
-                    _roleCard(
-                      title: "Team",
-                      subtitle: "Work on assigned tasks",
-                      icon: Icons.groups_rounded,
-                      color: AppColors.info,
-                      onTap: () => setUserRole('team'),
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-
-                  // ------------------------------------------------
-                  // CLIENT
-                  // ------------------------------------------------
-
-                  _stagger(
-                    0.4,
-                    0.8,
-                    _roleCard(
-                      title: "Client",
-                      subtitle: "Track project progress",
-                      icon: Icons.person_rounded,
-                      color: AppColors.success,
-                      onTap: () => setUserRole('client'),
-                    ),
-                  ),
-
-                  const SizedBox(height: 30),
-
-                  // ------------------------------------------------
-                  // LOADING
-                  // ------------------------------------------------
-
-                  if (loading)
-                    const Column(
+                  const SizedBox(width: 15),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SizedBox(height: 10),
-                        CircularProgressIndicator(
-                          color: AppColors.primary,
-                        ),
-                        SizedBox(height: 12),
                         Text(
-                          "Setting up your account...",
+                          title,
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          eyebrow.toUpperCase(),
                           style: TextStyle(
+                            color: highlighted
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.75,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          description,
+                          style: const TextStyle(
                             color: AppColors.textSecondary,
-                            fontSize: 13,
+                            fontSize: 12,
+                            height: 1.4,
                           ),
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    Icons.arrow_forward_ios_rounded,
+                    size: 15,
+                    color: highlighted
+                        ? AppColors.primary
+                        : AppColors.textHint,
+                  ),
                 ],
               ),
             ),
@@ -619,91 +508,197 @@ class _RoleSelectionScreenState extends State<RoleSelectionScreen>
     );
   }
 
-  // ------------------------------------------------------------
-  // ROLE CARD
-  // ------------------------------------------------------------
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: AmbientGlowBackground(
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: 520,
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      22,
+                      24,
+                      22,
+                      24,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _stagger(
+                          0.00,
+                          0.42,
+                          Center(
+                            child: Container(
+                              width: 70,
+                              height: 70,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppColors.card,
+                                borderRadius: BorderRadius.circular(22),
+                                border: Border.all(
+                                  color: AppColors.glassBorder,
+                                ),
+                              ),
+                              child: Image.asset(
+                                'assets/images/logo.png',
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) =>
+                                const Icon(
+                                  Icons.architecture_rounded,
+                                  color: AppColors.primary,
+                                  size: 40,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 23),
+                        _stagger(
+                          0.08,
+                          0.5,
+                          const Column(
+                            children: [
+                              Text(
+                                'Choose your workspace',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.8,
+                                  height: 1.2,
+                                ),
+                              ),
+                              SizedBox(height: 9),
+                              Text(
+                                'Select the role assigned to your account.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 13,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 27),
 
-  Widget _roleCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: loading ? null : onTap,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: AppColors.glass,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: AppColors.glassBorder,
+                        // Admin
+                        _stagger(
+                          0.16,
+                          0.62,
+                          _roleCard(
+                            title: 'Admin',
+                            eyebrow: 'Manage the business',
+                            description:
+                            'Projects, team operations and overall progress.',
+                            icon: Icons.admin_panel_settings_rounded,
+                            highlighted: true,
+                            onTap: _handleAdminTap,
+                          ),
+                        ),
+
+                        const SizedBox(height: 13),
+
+                        // Team
+                        _stagger(
+                          0.25,
+                          0.72,
+                          _roleCard(
+                            title: 'Team',
+                            eyebrow: 'Get work done',
+                            description:
+                            'Assigned tasks, updates and project activities.',
+                            icon: Icons.groups_2_rounded,
+                            onTap: () => setUserRole('team'),
+                          ),
+                        ),
+
+                        const SizedBox(height: 13),
+
+                        // Client
+                        _stagger(
+                          0.34,
+                          0.82,
+                          _roleCard(
+                            title: 'Client',
+                            eyebrow: 'Follow your project',
+                            description:
+                            'Progress, shared updates and communication.',
+                            icon: Icons.person_outline_rounded,
+                            onTap: () => setUserRole('client'),
+                          ),
+                        ),
+
+                        const SizedBox(height: 24),
+
+                        AnimatedSwitcher(
+                          duration: const Duration(
+                            milliseconds: 220,
+                          ),
+                          child: loading
+                              ? Column(
+                            key: const ValueKey('loading'),
+                            children: [
+                              const SizedBox(
+                                width: 23,
+                                height: 23,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 11),
+                              Text(
+                                _selectedRole == 'admin'
+                                    ? 'Verifying admin access...'
+                                    : 'Setting up your workspace...',
+                                style: const TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          )
+                              : const Row(
+                            key: ValueKey('security'),
+                            mainAxisAlignment:
+                            MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.verified_user_outlined,
+                                size: 16,
+                                color: AppColors.textHint,
+                              ),
+                              SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  'Your workspace access depends on your assigned role.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.textHint,
+                                    fontSize: 10,
+                                    height: 1.4,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              // --------------------------------------------------
-              // ICON
-              // --------------------------------------------------
-
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.2),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  icon,
-                  color: color,
-                  size: 26,
-                ),
-              ),
-
-              const SizedBox(width: 16),
-
-              // --------------------------------------------------
-              // TEXT
-              // --------------------------------------------------
-
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // --------------------------------------------------
-              // ARROW
-              // --------------------------------------------------
-
-              const Icon(
-                Icons.arrow_forward_ios,
-                color: Colors.white54,
-                size: 16,
-              ),
-            ],
           ),
         ),
       ),
